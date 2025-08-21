@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>HF Chat — Browser Client</title>
+<style>
+  :root{
+    --bg:#0f1220; --panel:#151933; --muted:#8ea0c0; --text:#e9eefc; --accent:#7aa2ff; --chip:#1e2550;
+    --danger:#ff6b6b; --ok:#33d69f; --border: #2a3263;
+  }
+  *{box-sizing:border-box} body{margin:0;font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;background:var(--bg);color:var(--text)}
+  .wrap{max-width:1100px;margin:0 auto;padding:16px}
+  h1{font-size:20px;margin:0 0 12px;display:flex;gap:10px;align-items:center}
+  .hint{color:var(--muted);font-size:12px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .col{flex:1 1 280px;min-width:260px}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  input[type=text],input[type=password],textarea,select{
+    width:100%;background:#0f1430;border:1px solid var(--border);color:var(--text);
+    border-radius:10px;padding:10px 12px;outline:none
+  }
+  textarea{min-height:72px;resize:vertical}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+  button{
+    background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 14px;cursor:pointer;font-weight:600
+  }
+  button.secondary{background:var(--chip)}
+  button.ghost{background:transparent;border:1px solid var(--border)}
+  button:disabled{opacity:.6;cursor:not-allowed}
+  .kv{display:grid;grid-template-columns: 1fr auto;gap:10px}
+  .range{display:grid;grid-template-columns:1fr 80px;align-items:center;gap:10px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{background:var(--chip);border:1px solid var(--border);padding:6px 10px;border-radius:999px;font-size:12px;color:var(--muted)}
+  .status{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);margin-top:6px}
+  .dot{width:8px;height:8px;border-radius:50%}
+  .dot.ok{background:var(--ok)} .dot.bad{background:var(--danger)} .dot.idle{background:#888}
+  /* Chat */
+  .chat{background:var(--panel);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;height:min(70vh,700px)}
+  .msgs{flex:1;overflow:auto;padding:14px;scroll-behavior:smooth}
+  .bubble{max-width:72%;padding:10px 12px;border-radius:14px;margin:8px 0;white-space:pre-wrap;word-wrap:break-word;border:1px solid var(--border)}
+  .user{margin-left:auto;background:#17204b}
+  .assistant{margin-right:auto;background:#11183c}
+  .sys{margin: 6px auto; opacity:.85;background:#101737;border-style:dashed;font-size:12px}
+  .meta{font-size:11px;color:var(--muted);margin-top:4px}
+  .composer{display:flex;gap:8px;border-top:1px solid var(--border);padding:10px}
+  .composer textarea{height:70px}
+  .composer button{height:70px}
+  .inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .right{margin-left:auto}
+  .small{font-size:12px;color:var(--muted)}
+  .danger{color:var(--danger)}
+  .switch{display:flex;gap:8px;align-items:center}
+  .switch input{accent-color:var(--accent)}
+  .monospace{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}
+  .footer{margin-top:10px;color:var(--muted);font-size:12px}
+  a{color:#aecdff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 HF Chat — Browser Client <span class="chip monospace">api-inference.huggingface.co</span></h1>
+  <div class="row">
+    <div class="col">
+      <div class="panel">
+        <label>Hugging Face Access Token <span class="hint">(scoped for Inference; never commit)</span></label>
+        <input id="hfToken" type="password" placeholder="hf_xxx..." autocomplete="off" />
+        <div class="inline" style="margin-top:8px">
+          <label class="switch"><input id="rememberToken" type="checkbox">Remember token (localStorage)</label>
+          <span class="small">Tip: you can create tokens at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">Settings → Tokens</a>.</span>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <label>Model ID <span class="hint">(any public text-gen/chat model)</span></label>
+        <input id="modelId" list="model-examples" type="text" placeholder="e.g. meta-llama/Meta-Llama-3-8B-Instruct"/>
+        <datalist id="model-examples">
+          <option value="meta-llama/Meta-Llama-3-8B-Instruct"></option>
+          <option value="mistralai/Mistral-7B-Instruct-v0.3"></option>
+          <option value="mistralai/Mixtral-8x7B-Instruct-v0.1"></option>
+          <option value="google/gemma-2-9b-it"></option>
+          <option value="Qwen/Qwen2-7B-Instruct"></option>
+          <option value="microsoft/Phi-3.1-mini-4k-instruct"></option>
+          <option value="tiiuae/falcon-7b-instruct"></option>
+        </datalist>
+
+        <div class="controls">
+          <div class="kv">
+            <label>Template</label>
+            <select id="template">
+              <option value="auto">Auto (detect from model ID)</option>
+              <option value="llama3">Llama 3</option>
+              <option value="mistral">Mistral/Mixtral</option>
+              <option value="gemma">Gemma</option>
+              <option value="chatml">ChatML (Qwen/Generic)</option>
+              <option value="phi">Phi-3</option>
+              <option value="instruct">Plain Instruct</option>
+            </select>
+          </div>
+          <div class="kv">
+            <label>Max new tokens</label>
+            <input id="maxNew" type="number" min="1" max="4096" value="512"/>
+          </div>
+          <div class="kv">
+            <label>Temperature</label>
+            <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7"/>
+          </div>
+          <div class="kv">
+            <label>Top-p</label>
+            <input id="topp" type="number" min="0" max="1" step="0.05" value="0.9"/>
+          </div>
+        </div>
+
+        <div class="range" style="margin-top:8px">
+          <label>History character budget <span class="hint">(older turns trimmed)</span></label>
+          <input id="budget" type="number" min="2000" max="50000" step="500" value="16000"/>
+        </div>
+
+        <div class="controls">
+          <button class="ghost" id="btnPing">Test model</button>
+          <div class="status" id="status"><span class="dot idle"></span> Idle</div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <label>System Prompt (optional)</label>
+        <textarea id="system">You are a helpful, concise assistant.</textarea>
+        <div class="inline" style="margin-top:8px">
+          <button class="secondary" id="btnResetSystem">Reset</button>
+          <label class="switch"><input id="rememberModel" type="checkbox">Remember model/settings</label>
+        </div>
+      </div>
+
+      <div class="footer">
+        Token is only used from your browser. For private/gated models, ensure your token has access.
+      </div>
+    </div>
+
+    <div class="col" style="flex:2 1 540px;min-width:420px">
+      <div class="chat">
+        <div class="msgs" id="msgs"></div>
+        <div class="composer">
+          <textarea id="userInput" placeholder="Type your message… (Shift+Enter = newline)"></textarea>
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:140px">
+            <button id="btnSend">Send ▷</button>
+            <div class="inline">
+              <button class="secondary" id="btnClear" title="Clear chat">Clear</button>
+              <button class="ghost" id="btnExport" title="Export">Export</button>
+              <button class="ghost" id="btnImport" title="Import">Import</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="inline" style="margin-top:8px;justify-content:space-between">
+        <div class="chips">
+          <span class="chip">History saved in memory (not uploaded)</span>
+          <span class="chip">Stop sequences auto-set per template</span>
+        </div>
+        <div class="small">Built for GitHub Pages—no server needed.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // Elements
+  const el = id => document.getElementById(id);
+  const msgs = el('msgs');
+  const tokenEl = el('hfToken');
+  const rememberTokenEl = el('rememberToken');
+  const rememberModelEl = el('rememberModel');
+  const modelEl = el('modelId');
+  const tplEl = el('template');
+  const sysEl = el('system');
+  const maxNewEl = el('maxNew');
+  const tempEl = el('temp');
+  const topPEl = el('topp');
+  const budgetEl = el('budget');
+  const statusEl = el('status');
+  const sendBtn = el('btnSend');
+  const clearBtn = el('btnClear');
+  const exportBtn = el('btnExport');
+  const importBtn = el('btnImport');
+  const pingBtn = el('btnPing');
+  const resetSysBtn = el('btnResetSystem');
+  const inputEl = el('userInput');
+
+  let history = []; // [{role:'user'|'assistant', content:string}]
+  let busy = false;
+
+  // Load remembered settings (optional)
+  try{
+    const savedTok = localStorage.getItem('hf_token_saved') === '1' ? localStorage.getItem('hf_token') : '';
+    if(savedTok){ tokenEl.value = savedTok; rememberTokenEl.checked = true; }
+    const savedModel = localStorage.getItem('hf_model_saved') === '1' ? JSON.parse(localStorage.getItem('hf_model_blob')||'{}') : null;
+    if(savedModel){
+      rememberModelEl.checked = true;
+      modelEl.value = savedModel.modelId || '';
+      tplEl.value = savedModel.template || 'auto';
+      sysEl.value = savedModel.system || sysEl.value;
+      maxNewEl.value = savedModel.maxNew || maxNewEl.value;
+      tempEl.value = savedModel.temp || tempEl.value;
+      topPEl.value = savedModel.topp || topPEl.value;
+      budgetEl.value = savedModel.budget || budgetEl.value;
+    }
+  }catch(e){/* ignore */}
+
+  function savePrefs(){
+    if(rememberTokenEl.checked){
+      localStorage.setItem('hf_token', tokenEl.value || '');
+      localStorage.setItem('hf_token_saved', '1');
+    }else{
+      localStorage.removeItem('hf_token');
+      localStorage.setItem('hf_token_saved', '0');
+    }
+    if(rememberModelEl.checked){
+      localStorage.setItem('hf_model_saved','1');
+      localStorage.setItem('hf_model_blob', JSON.stringify({
+        modelId: modelEl.value.trim(),
+        template: tplEl.value,
+        system: sysEl.value,
+        maxNew: +maxNewEl.value,
+        temp: +tempEl.value,
+        topp: +topPEl.value,
+        budget: +budgetEl.value
+      }));
+    }else{
+      localStorage.setItem('hf_model_saved','0');
+      localStorage.removeItem('hf_model_blob');
+    }
+  }
+
+  [rememberTokenEl, tokenEl, rememberModelEl, modelEl, tplEl, sysEl, maxNewEl, tempEl, topPEl, budgetEl]
+    .forEach(n => n.addEventListener('change', savePrefs));
+
+  function setStatus(kind, text){
+    statusEl.innerHTML = `<span class="dot ${kind}"></span> ${text}`;
+  }
+
+  function addBubble(role, content){
+    const div = document.createElement('div');
+    div.className = 'bubble ' + (role==='user'?'user':role==='assistant'?'assistant':'sys');
+    div.textContent = content;
+    div.title = 'Click to copy';
+    div.addEventListener('click', ()=>{
+      navigator.clipboard.writeText(content).then(()=> {
+        toast('Copied message to clipboard');
+      });
+    });
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+
+  function toast(text){
+    setStatus('ok', text);
+    setTimeout(()=>setStatus('idle', 'Idle'), 1200);
+  }
+
+  function detectTemplate(modelId){
+    const m = (modelId||'').toLowerCase();
+    if(m.includes('llama')) return 'llama3';
+    if(m.includes('mistral') || m.includes('mixtral')) return 'mistral';
+    if(m.includes('gemma')) return 'gemma';
+    if(m.includes('qwen')) return 'chatml';
+    if(m.includes('phi-3')) return 'phi';
+    if(m.includes('falcon')) return 'chatml';
+    return 'instruct';
+  }
+
+  function buildPrompt(template, system, hist, budgetChars){
+    const t = template==='auto' ? detectTemplate(modelEl.value.trim()) : template;
+    const H = [...hist]; // copy
+    // Trim oldest turns to stay within budget
+    function totalLen(sys, arr){
+      let sLen = (sys||'').length;
+      let aLen = arr.reduce((n,m)=>n + (m.content||'').length + 16, 0);
+      return sLen + aLen;
+    }
+    while (totalLen(system, H) > budgetChars && H.length>1){
+      // Remove the oldest user+assistant pair
+      if(H[0].role==='user' && H[1] && H[1].role==='assistant'){
+        H.splice(0,2);
+      }else{
+        H.shift();
+      }
+    }
+
+    let stop = [];
+    let prefix = '';
+    if(t==='llama3'){
+      // https://huggingface.co/blog/llama3#prompt-format
+      let s = '';
+      if(system && system.trim()){
+        s += '<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n' + system.trim() + '\n<|eot_id|>';
+      }
+      for(const m of H){
+        const tag = m.role==='user'?'user':'assistant';
+        s += `<|start_header_id|>${tag}<|end_header_id|>\n` + (m.content||'') + '\n<|eot_id|>';
+      }
+      s += '<|start_header_id|>assistant<|end_header_id|>\n';
+      stop = ['<|eot_id|>'];
+      return {prompt: s, stop};
+    }
+    if(t==='mistral'){
+      // Mistral chat style: <s>[INST] user [/INST] assistant </s>
+      let s = '';
+      if(system && system.trim()){
+        s += '<s>[INST] ' + system.trim() + ' [/INST]</s>';
+      }
+      for(let i=0;i<H.length;i++){
+        const m = H[i];
+        if(m.role==='user'){
+          s += '<s>[INST] ' + m.content + ' [/INST]';
+          const nxt = H[i+1];
+          if(nxt && nxt.role==='assistant'){ s += ' ' + nxt.content + ' </s>'; i++; }
+        }
+      }
+      // model continues assistant after last [/INST]
+      stop = ['</s>','[INST]'];
+      return {prompt: s, stop};
+    }
+    if(t==='gemma'){
+      // https://ai.google.dev/gemma/docs/format
+      let s = '';
+      if(system && system.trim()){
+        s += '<start_of_turn>system\n' + system.trim() + '\n<end_of_turn>\n';
+      }
+      for(const m of H){
+        const tag = m.role==='user' ? 'user' : 'model';
+        s += `<start_of_turn>${tag}\n` + m.content + '\n<end_of_turn>\n';
+      }
+      s += '<start_of_turn>model\n';
+      stop = ['<end_of_turn>'];
+      return {prompt: s, stop};
+    }
+    if(t==='chatml'){
+      // ChatML style (Qwen-ish)
+      let s = '';
+      if(system && system.trim()){
+        s += '<|im_start|>system\n' + system.trim() + '\n<|im_end|>\n';
+      }
+      for(const m of H){
+        const tag = m.role==='user' ? 'user' : 'assistant';
+        s += `<|im_start|>${tag}\n` + m.content + '\n<|im_end|>\n';
+      }
+      s += '<|im_start|>assistant\n';
+      stop = ['<|im_end|>'];
+      return {prompt: s, stop};
+    }
+    if(t==='phi'){
+      // Phi-3 style tokens
+      let s = '';
+      if(system && system.trim()){
+        s += '<|system|>\n' + system.trim() + '\n<|end|>\n';
+      }
+      for(const m of H){
+        const tag = m.role==='user' ? 'user' : 'assistant';
+        if(tag==='assistant'){
+          s += '<|assistant|>\n' + m.content + '\n<|end|>\n';
+        }else{
+          s += '<|user|>\n' + m.content + '\n<|end|>\n';
+        }
+      }
+      s += '<|assistant|>\n';
+      stop = ['<|end|>'];
+      return {prompt: s, stop};
+    }
+    // Plain instruct: stitch as dialogue, last turn for assistant
+    let s = '';
+    if(system && system.trim()){
+      s += '### System:\n' + system.trim() + '\n\n';
+    }
+    for(const m of H){
+      s += (m.role==='user'?'### Instruction:\n':'### Response:\n') + m.content + '\n\n';
+    }
+    s += '### Response:\n';
+    stop = ['### Instruction:','### System:','</s>'];
+    return {prompt:s, stop};
+  }
+
+  async function callHF(modelId, token, inputs, params, extraOptions){
+    const url = `https://api-inference.huggingface.co/models/${encodeURIComponent(modelId)}`;
+    const body = {
+      inputs,
+      parameters: Object.assign({
+        max_new_tokens: +maxNewEl.value || 512,
+        temperature: +tempEl.value || 0.7,
+        top_p: +topPEl.value || 0.9,
+        repetition_penalty: 1.05,
+        return_full_text: false,
+        stop: params.stop || undefined
+      }, params||{}),
+      options: Object.assign({wait_for_model: true}, extraOptions||{})
+    };
+    const res = await fetch(url, {
+      method:'POST',
+      headers:{
+        'Authorization':'Bearer ' + token,
+        'Content-Type':'application/json',
+        'Accept':'application/json'
+      },
+      body: JSON.stringify(body)
+    });
+    if(!res.ok){
+      const text = await res.text().catch(()=> '');
+      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text.slice(0,400)}`);
+    }
+    const data = await res.json();
+    // Typical shape: [{ generated_text: "..." }]
+    const gen = Array.isArray(data) ? data[0]?.generated_text :
+                (data?.generated_text ?? data?.[0]?.summary_text);
+    if(typeof gen !== 'string'){
+      throw new Error('Unexpected response: ' + JSON.stringify(data).slice(0,400));
+    }
+    return gen;
+  }
+
+  async function sendMessage(){
+    if(busy) return;
+    const token = tokenEl.value.trim();
+    const modelId = modelEl.value.trim();
+    const userText = inputEl.value.trim();
+    if(!token){ alert('Enter your Hugging Face token.'); return; }
+    if(!modelId){ alert('Enter a model ID.'); return; }
+    if(!userText){ return; }
+
+    busy = true; sendBtn.disabled = true;
+    addBubble('user', userText);
+    history.push({role:'user', content:userText});
+    inputEl.value = '';
+
+    // Build prompt
+    const {prompt, stop} = buildPrompt(tplEl.value, sysEl.value, history, +budgetEl.value);
+    const thinking = document.createElement('div');
+    thinking.className = 'bubble assistant';
+    thinking.textContent = '…';
+    msgs.appendChild(thinking); msgs.scrollTop = msgs.scrollHeight;
+
+    try{
+      setStatus('idle','Calling Inference API…');
+      const out = await callHF(modelId, token, prompt, {stop});
+      thinking.remove();
+      addBubble('assistant', out.trim());
+      history.push({role:'assistant', content: out.trim()});
+      setStatus('ok','Reply received');
+    }catch(err){
+      thinking.remove();
+      const msg = (''+err.message).slice(0,800);
+      addBubble('assistant', '⚠️ Error:\n' + msg);
+      setStatus('bad','Error');
+    }finally{
+      busy = false; sendBtn.disabled = false;
+    }
+  }
+
+  // UI handlers
+  sendBtn.addEventListener('click', sendMessage);
+  inputEl.addEventListener('keydown', (e)=>{
+    if(e.key==='Enter' && !e.shiftKey){
+      e.preventDefault(); sendMessage();
+    }
+  });
+  clearBtn.addEventListener('click', ()=>{
+    history = [];
+    msgs.innerHTML = '';
+    addBubble('sys', 'New chat started.');
+  });
+  exportBtn.addEventListener('click', ()=>{
+    const blob = new Blob([JSON.stringify({history, model: modelEl.value.trim(), template: tplEl.value, system: sysEl.value}, null, 2)], {type:'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'hf-chat-history.json'; a.click();
+  });
+  importBtn.addEventListener('click', ()=>{
+    const inp = document.createElement('input'); inp.type='file'; inp.accept='application/json';
+    inp.onchange = ()=>{
+      const f = inp.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ()=>{
+        try{
+          const obj = JSON.parse(r.result);
+          history = Array.isArray(obj.history)? obj.history : [];
+          msgs.innerHTML = '';
+          if(obj.system){ sysEl.value = obj.system; }
+          if(obj.model){ modelEl.value = obj.model; }
+          if(obj.template){ tplEl.value = obj.template; }
+          for(const m of history){ addBubble(m.role, m.content); }
+          toast('Imported chat');
+        }catch(e){ alert('Invalid file'); }
+      };
+      r.readAsText(f);
+    };
+    inp.click();
+  });
+  resetSysBtn.addEventListener('click', ()=>{
+    sysEl.value = 'You are a helpful, concise assistant.';
+  });
+  pingBtn.addEventListener('click', async ()=>{
+    if(busy) return;
+    const token = tokenEl.value.trim();
+    const modelId = modelEl.value.trim();
+    if(!token || !modelId){ alert('Enter token and model ID first.'); return; }
+    try{
+      busy = true; setStatus('idle','Pinging model…'); sendBtn.disabled = true;
+      const {prompt} = buildPrompt(tplEl.value, sysEl.value, [{role:'user', content:'Reply with the single word: ready.'}], 2000);
+      const out = await callHF(modelId, token, prompt, {stop:['ready.']});
+      setStatus('ok','Model responded'); addBubble('assistant', 'Ping: ' + out.trim());
+    }catch(e){
+      setStatus('bad','Ping failed'); addBubble('assistant', 'Ping failed:\n' + e.message.slice(0,400));
+    }finally{ busy = false; sendBtn.disabled = false; }
+  });
+
+  // Warm welcome
+  addBubble('sys', 'Welcome! Enter your HF token and a model ID, then chat.');
+})();
+</script>
+</body>
+</html>
